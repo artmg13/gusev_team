@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!requirements.txt
+!app.py
+!models/
+!models/*.joblib
+!web/
+!web/index.html

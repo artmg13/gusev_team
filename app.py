@@ -6,11 +6,13 @@ from pathlib import Path
 
 import joblib
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
 MODEL_DIR = Path(__file__).resolve().parent / "models"
+WEB_DIR = MODEL_DIR.parent / "web"
 LABELS = {
     "sentiment": {0: "Нейтральный", 1: "Позитивный", 2: "Негативный"},
     "topic": {0: "Аккаунт", 1: "Доставка", 2: "Заказ", 3: "Оплата", 4: "Возврат"},
@@ -168,3 +170,8 @@ def categories():
         type=get_labels("type"),
         urgency=get_labels("urgency"),
     )
+
+
+@app.get("/", response_class=FileResponse, include_in_schema=False)
+def homepage():
+    return FileResponse(WEB_DIR / "index.html", media_type="text/html")

@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Классификация обращений по тональности, тематике, типу и срочности">
+<title>Классификатор обращений</title>
+<style>
+:root{font-family:"Segoe UI",system-ui,sans-serif;color:#173048;background:#eef3f7;--muted:#4c6379;--line:#d9e4ed;--accent:#075ea7;--accent-dark:#074d87}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh}
+main{max-width:1192px;margin:auto;padding:56px 28px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(2.2rem,4.6vw,3.65rem);line-height:1.03;letter-spacing:-.055em}
+p{line-height:1.5;color:var(--muted)}
+.intro{padding-bottom:34px}
+.intro p{margin-top:12px}
+.layout{display:grid;grid-template-columns:minmax(285px,1fr) minmax(0,2fr);align-items:start;gap:20px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 24px #25435a09}
+.input-panel{padding:22px}
+.input-panel h2,.results h2{font-size:1.18rem;letter-spacing:-.025em}
+textarea{display:block;width:100%;min-height:198px;resize:vertical;margin-top:15px;padding:12px;border:1px solid #a9bfd0;border-radius:9px;background:#f8fbfd;color:inherit;font:inherit;line-height:1.5}
+textarea::placeholder{color:#547083}
+textarea:read-only{background:#eef3f7}
+.actions{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;margin-top:14px}
+button{cursor:pointer;min-height:42px;font:inherit;font-weight:650;border:0;border-radius:8px}
+button:disabled{cursor:default;opacity:.62}
+.primary{color:#fff;background:var(--accent);padding:9px 15px;margin-left:auto}
+.primary:hover:enabled{background:var(--accent-dark)}
+.secondary{background:transparent;color:var(--accent-dark);padding:7px 2px}
+.secondary:hover:enabled{text-decoration:underline}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.results{min-width:0}
+.status{margin-top:5px}
+.status.error{color:#a3232d}
+.groups{margin-top:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.group{padding:16px}
+.group h3{font-size:1rem}
+ul{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:6px}
+li{border:1px solid #e3eaf0;border-radius:8px;padding:8px 9px;background:#fbfdff}
+li.scored{background:#f6f9fc}
+li.selected{border-color:#6da9d5;background:#e4f2ff}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.92rem}
+.label{overflow-wrap:anywhere}
+.score{font-variant-numeric:tabular-nums;white-space:nowrap;color:#415972}
+.scored .score{color:#15416a;font-weight:680}
+.selected .label{color:#073f70;font-weight:700}
+.track{height:4px;border-radius:4px;background:#dce6ef;margin-top:6px;overflow:hidden}
+.fill{display:block;height:100%;width:0;background:#609ac5;border-radius:inherit;transition:width .24s ease}
+.selected .fill{background:var(--accent)}
+.badge{display:block;margin-top:3px;font-size:.8125rem;color:#164e7c}
+[hidden]{display:none!important}
+@media(max-width:940px){.layout{grid-template-columns:1fr}}
+@media(max-width:560px){main{padding:30px 14px}.intro{padding-bottom:22px}.groups{grid-template-columns:1fr}.input-panel{padding:17px}}
+@media(prefers-reduced-motion:reduce){.fill{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<header class="intro">
+<h1>Классификатор обращений</h1>
+<p>Оценка тональности, тематики, типа и срочности по тексту обращения.</p>
+</header>
+<div class="layout">
+<section class="panel input-panel" aria-labelledby="input-title">
+<form id="form">
+<h2 id="input-title"><label for="text">Текст обращения</label></h2>
+<textarea id="text" name="text" placeholder="Введите или вставьте обращение…" required></textarea>
+<div class="actions">
+<button type="button" class="secondary" id="sample">Вставить пример</button>
+<button type="submit" class="primary" id="submit" disabled>Отправить</button>
+</div>
+</form>
+</section>
+<section class="results" aria-labelledby="results-title">
+<h2 id="results-title">Категории</h2>
+<p class="status" id="status" role="status">Загружаем список категорий…</p>
+<button type="button" class="secondary" id="retry" hidden>Загрузить категории ещё раз</button>
+<div class="groups" id="groups"></div>
+</section>
+</div>
+</main>
+<script>
+'use strict';
+
+const tasks = [
+  ['sentiment', 'Тональность'],
+  ['topic', 'Тематика'],
+  ['type', 'Тип обращения'],
+  ['urgency', 'Срочность']
+];
+const form = document.querySelector('#form');
+const input = document.querySelector('#text');
+const submit = document.querySelector('#submit');
+const sample = document.querySelector('#sample');
+const status = document.querySelector('#status');
+const retry = document.querySelector('#retry');
+const groups = document.querySelector('#groups');
+const rowsByTask = new Map();
+const percent = new Intl.NumberFormat('ru-RU', {style: 'percent', maximumFractionDigits: 2});
+
+function setStatus(message, error = false) {
+  status.textContent = message;
+  status.classList.toggle('error', error);
+}
+
+async function request(path, options) {
+  const response = await fetch(path, {signal: AbortSignal.timeout(20000), ...options});
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+function categoryRow({label}, list) {
+  const item = document.createElement('li');
+  item.innerHTML = '<div class="row"><span class="label"></span><span class="score">—</span></div><span class="badge" hidden>Выбор модели</span><div class="track" aria-hidden="true"><span class="fill"></span></div>';
+  item.querySelector('.label').textContent = label;
+  list.append(item);
+  return {
+    item,
+    score: item.querySelector('.score'),
+    badge: item.querySelector('.badge'),
+    fill: item.querySelector('.fill')
+  };
+}
+
+async function loadCategories() {
+  retry.hidden = true;
+  submit.disabled = true;
+  setStatus('Загружаем список категорий…');
+  try {
+    const categories = await request('/categories');
+    const sections = document.createDocumentFragment();
+    for (const [key, title] of tasks) {
+      const group = document.createElement('section');
+      group.className = 'panel group';
+      const heading = document.createElement('h3');
+      heading.textContent = title;
+      const list = document.createElement('ul');
+      const rows = new Map();
+      for (const category of categories[key]) {
+        rows.set(category.category, categoryRow(category, list));
+      }
+      if (!rows.size) throw new Error('Empty category group');
+      group.append(heading, list);
+      sections.append(group);
+      rowsByTask.set(key, rows);
+    }
+    groups.replaceChildren(sections);
+    submit.disabled = false;
+    setStatus('Вероятности появятся после отправки текста.');
+  } catch {
+    rowsByTask.clear();
+    setStatus('Список категорий недоступен. Проверьте, запущен ли сервер.', true);
+    retry.hidden = false;
+  }
+}
+
+function showResults(result) {
+  const updates = [];
+  for (const [key, rows] of rowsByTask) {
+    const prediction = result?.[key];
+    const values = new Map(prediction?.probabilities.map(entry => [entry.category, entry.probability_percent]));
+    if (result && !rows.has(prediction?.category)) throw new Error('Missing selected category');
+    for (const [id, row] of rows) {
+      const value = values.get(id);
+      if (result && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100)) {
+        throw new Error('Missing or invalid probability');
+      }
+      updates.push({row, value, selected: prediction?.category === id});
+    }
+  }
+
+  for (const {row, value, selected} of updates) {
+    row.score.textContent = value === undefined ? '—' : percent.format(value / 100);
+    row.fill.style.width = (value ?? 0) + '%';
+    row.item.classList.toggle('scored', value !== undefined);
+    row.item.classList.toggle('selected', selected);
+    row.badge.hidden = !selected;
+  }
+}
+
+input.addEventListener('input', () => input.setCustomValidity(''));
+sample.addEventListener('click', () => {
+  input.setCustomValidity('');
+  input.value = 'Не могу оплатить заказ, помогите решить проблему';
+  input.focus();
+});
+retry.addEventListener('click', loadCategories);
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (submit.disabled) return;
+
+  const text = input.value.trim();
+  if (!text || Array.from(text).length > 10000) {
+    input.setCustomValidity(text ? 'Введите не больше 10 000 символов.' : 'Введите текст обращения.');
+    input.reportValidity();
+    return;
+  }
+
+  submit.disabled = true;
+  sample.disabled = true;
+  input.readOnly = true;
+  showResults();
+  setStatus('Классифицируем обращение…');
+  try {
+    const result = await request('/classify', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text})
+    });
+    showResults(result);
+    setStatus('Готово. В каждой группе выделен выбор модели.');
+  } catch {
+    setStatus('Не удалось классифицировать текст. Попробуйте ещё раз.', true);
+  } finally {
+    submit.disabled = false;
+    sample.disabled = false;
+    input.readOnly = false;
+  }
+});
+
+loadCategories();
+</script>
+</body>
+</html>
+
