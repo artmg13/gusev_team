@@ -1,0 +1,21 @@
+# Кэш Python и локальные результаты тестов
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Виртуальные окружения
+/.venv/
+/venv/
+
+# Локальные настройки IDE
+/.idea/
+/.vscode/
+
+# Локальные переменные окружения
+.env
+.env.*
+!.env.example
+!.env.sample
